@@ -161,3 +161,53 @@ viewer.entities.add({
 - [x] `src/components/entities/CesiumEntityRenderers.tsx`（`SensorVisualizationRenderer`，需改为原生 API）
 
 （依赖的外部上下文：卫星的 `position`/`orientation` 属性、`viewer` 实例、`scene.postRender`。）
+
+---
+
+## 九、迁移配置：默认 FOV = 4°，半顶角 = 2°
+
+你希望在迁移项目里**默认**使用 `fov = 4°，半顶角 = 2°`。原项目默认并没有统一默认值（每个传感器由自身 JSON 的 `fov` 决定），因此在迁移时新增一个**默认 FOV 常量**并在解析、渲染两处兜底即可。
+
+### 1. 行为说明（迁移后默认行为）
+
+| 数据是否带 `fov` | 渲染使用的总视场角 | 半顶角 |
+|---|---|---|
+| 传感器 JSON 带 `fov` | 用数据里的 `fov`（**不覆盖数据**） | `fov/2` |
+| 传感器 JSON 缺省 / 无 `fov` | 用默认 `4°` | `2°` |
+
+> 设计为“**仅当数据缺省时回退到 4°**”，这样既满足你默认 2° 半顶角的需求，又保留数据原有的自定义视场。
+
+### 2. 建议接入点（对应原生 Cesium / 你的数据解析处）
+
+在原 `parseSensors`（或你项目自己的传感器解析里）把缺省值兜底为常量：
+
+```js
+const DEFAULT_SENSOR_FOV = 4; // 总视场角，度 → 半顶角 = 2°
+
+function parseSensor(raw) {
+  return {
+    id: raw.id,
+    name: raw.name,
+    fov: typeof raw.fov === 'number' ? raw.fov : DEFAULT_SENSOR_FOV, // 缺省回退 4°
+    orientation: { qx: raw.qx, qy: raw.qy, qz: raw.qz, qw: raw.qw },
+    color: raw.color,
+  };
+}
+```
+
+渲染侧**无需改动半角逻辑**，继续按现有调用传入 `sensor.fov` 即可：
+
+```js
+// 锥网格：generateConeMesh 内部取半角 = fov/2 → 默认 2°
+generateConeMesh(pos, dir, sensor.fov, coneLen, 16);
+
+// 足迹 / 天球：传 fov/2（半角）
+computeFOVFootprint(pos, qWorld, sensor.fov / 2);
+computeFOVCelestialProjection(pos, qWorld, sensor.fov / 2, celestialRadius);
+```
+
+> 提醒（沿用第七节第 4 条）：`generateConeMesh` 内部会再取一次 `fov/2`，所以传给它是**总 fov**（`4`）；而 `computeFOVFootprint / computeFOVCelestialProjection` 直接接收**半角**（`2`）。两处口径不同，迁移时照抄此调用方式，不要自己再除以 2。
+
+### 用 4° 时的几何参考
+- 总视场 `4°`，半顶角 `2°`，`halfAngleRad ≈ 0.0349 rad`；
+- 锥底半径 `baseRadius = coneLen × tan(2°) ≈ coneLen × 0.0349`，即锥长约为底半径的 **28.6 倍**（很细长的锥）。
