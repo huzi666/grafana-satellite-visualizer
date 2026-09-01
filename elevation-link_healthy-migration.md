@@ -1,12 +1,14 @@
-# link_healthy 判定方式迁移文档（前端实时计算，不注入异常）
+# link\_healthy 判定方式迁移文档（前端实时计算，不注入异常）
 
 > 目标：把 `Server → Grafana 折线图` 的「链路健康」判定迁移到你自己的 Vue + 原生 Cesium 项目中，
 > 改为**前端实时计算** `link_healthy`，以驱动"通信中"的显示/动画。
 > 明确范围：
-> - **不需要**后端模拟注入的异常（`comm_anomaly` 强置 0 的逻辑）；
-> - **不涉及**动画的具体样式（属你新项目的工作），本文只讲**判定方式**。
+>
+> * **不需要**后端模拟注入的异常（`comm_anomaly` 强置 0 的逻辑）；
+>
+> * **不涉及**动画的具体样式（属你新项目的工作），本文只讲**判定方式**。
 
----
+***
 
 ## 一、计算的本质：`link_healthy` 是纯几何量
 
@@ -14,31 +16,31 @@
 
 输入只需要两组三维位置，全部是前端 Cesium 里已有的数据：
 
-| 输入 | 含义 | 前端来源 |
-|---|---|---|
-| `satEcef` | 卫星在地固系(ECEF)的位置 | `sampledPosition.getValue(clock.currentTime)`（轨道） |
-| `gsEcef` | 地面站在 ECEF 的位置 | 由 GS 的经纬高换算（`Cartesian3.fromDegrees(lon, lat, alt)`） |
-| `LINK_MASK_DEG = 5` | 健康链路最小仰角（度） | 你的常量 |
+| 输入                  | 含义              | 前端来源                                                 |
+| ------------------- | --------------- | ---------------------------------------------------- |
+| `satEcef`           | 卫星在地固系(ECEF)的位置 | `sampledPosition.getValue(clock.currentTime)`（轨道）    |
+| `gsEcef`            | 地面站在 ECEF 的位置   | 由 GS 的经纬高换算（`Cartesian3.fromDegrees(lon, lat, alt)`） |
+| `LINK_MASK_DEG = 5` | 健康链路最小仰角（度）     | 你的常量                                                 |
 
 因此**无需任何后端接口**，前端就能在每一帧实时算出 `link_healthy`，并据此切换通信动画。
 
----
+***
 
 ## 二、原始源码：计算位置与对应函数
 
 仓库里 `link_healthy` 的后端实现在：
 [`mockup-digital-twin/src/server.ts`](file:///workspace/mockup-digital-twin/src/server.ts)
 
-| 函数 | 行号 | 作用 |
-|---|---|---|
-| `app.get('/api/link-status')` | [server.ts L1045](file:///workspace/mockup-digital-twin/src/server.ts#L1045) | 供 Grafana 面板查询 `link_healthy` 的 HTTP 接口 |
-| `handleLinkStatus` → `generateLinkStatus` | [server.ts L775](file:///workspace/mockup-digital-twin/src/server.ts#L775) | 取点并发给 `findAnomalyWindow` 注入异常后返回 |
-| `generateLinkStatus(fromMs,toMs)` | [server.ts L775-L789](file:///workspace/mockup-digital-twin/src/server.ts#L775-L789) | **去掉异常后**就是"纯几何的 healthy 序列" |
-| `computeLinkHealthPoints(fromMs,toMs)` | [server.ts L682-L722](file:///workspace/mockup-digital-twin/src/server.ts#L682-L722) | **核心判定函数**（下文详述） |
-| `llaToEcef(lonDeg,latDeg,altM)` | [server.ts L671](file:///workspace/mockup-digital-twin/src/server.ts#L671) | 经纬高 → ECEF（自带 WGS84 求大地平面法线） |
-| `getScenario3AnchorMs()` | [server.ts L369](file:///workspace/mockup-digital-twin/src/server.ts#L369) | 稳定轨道锚点（保证各次请求轨道同相位） |
-| `SCENARIO3_GS` | [server.ts L360-L363](file:///workspace/mockup-digital-twin/src/server.ts#L360-L363) | 地面站定义：`纬38.72 经-9.14 高95m` |
-| `generateCircularOrbit(...)` | [server.ts L393](file:///workspace/mockup-digital-twin/src/server.ts#L393) | 生成卫星轨道（`高550km 倾角53°`） |
+| 函数                                        | 行号                                                                                   | 作用                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------- |
+| `app.get('/api/link-status')`             | [server.ts L1045](file:///workspace/mockup-digital-twin/src/server.ts#L1045)         | 供 Grafana 面板查询 `link_healthy` 的 HTTP 接口 |
+| `handleLinkStatus` → `generateLinkStatus` | [server.ts L775](file:///workspace/mockup-digital-twin/src/server.ts#L775)           | 取点并发给 `findAnomalyWindow` 注入异常后返回       |
+| `generateLinkStatus(fromMs,toMs)`         | [server.ts L775-L789](file:///workspace/mockup-digital-twin/src/server.ts#L775-L789) | **去掉异常后**就是"纯几何的 healthy 序列"            |
+| `computeLinkHealthPoints(fromMs,toMs)`    | [server.ts L682-L722](file:///workspace/mockup-digital-twin/src/server.ts#L682-L722) | **核心判定函数**（下文详述）                        |
+| `llaToEcef(lonDeg,latDeg,altM)`           | [server.ts L671](file:///workspace/mockup-digital-twin/src/server.ts#L671)           | 经纬高 → ECEF（自带 WGS84 求大地平面法线）            |
+| `getScenario3AnchorMs()`                  | [server.ts L369](file:///workspace/mockup-digital-twin/src/server.ts#L369)           | 稳定轨道锚点（保证各次请求轨道同相位）                     |
+| `SCENARIO3_GS`                            | [server.ts L360-L363](file:///workspace/mockup-digital-twin/src/server.ts#L360-L363) | 地面站定义：`纬38.72 经-9.14 高95m`              |
+| `generateCircularOrbit(...)`              | [server.ts L393](file:///workspace/mockup-digital-twin/src/server.ts#L393)           | 生成卫星轨道（`高550km 倾角53°`）                  |
 
 ### 核心判定：`computeLinkHealthPoints`（[server.ts L682-L722](file:///workspace/mockup-digital-twin/src/server.ts#L682-L722)）
 
@@ -61,11 +63,12 @@ link_healthy = elevDeg >= 5 ? 100 : 0;     // 判定（L719）
 > （见下文第四节），方向一致但更规范。
 
 ### Grafana 侧（非本插件，仅供参考）
+
 「Contact Windows」是一个标准 Grafana `timeseries` 面板，位于
 [scenario3.json / scenario5.json L270](file:///workspace/grafana-server/provisioning/dashboards/scenario3.json#L270)，
 查询 `/api/link-status` + `/api/link-elevation` 画折线。**与 Cesium 无关，迁移时不涉及。**
 
----
+***
 
 ## 三、迁移目标：前端纯几何实时计算（不注入异常）
 
@@ -121,14 +124,14 @@ viewer.entities.add({
 
 ### 与后端判定的差异提醒（不是 bug）
 
-| 项目 | 后端原实现 | 前端迁移建议 |
-|---|---|---|
-| 天顶方向 | 地面站地心径向 `n` | WGS84 大地面法线 `up`（更准确） |
-| 时间采样 | 每 30s 一点，Grafana 插值 | 每个 Cesium frame 实时，无插值、天然连续 |
-| 异常注入 | 第 2 个接触窗中 1/3 强置 0 | **不做**（按你的要求） |
-| 输入同步 | 后端轨道锚点 `anchor` | 前端直接用同一 `SampledPositionProperty`，自动同步 |
+| 项目   | 后端原实现               | 前端迁移建议                                 |
+| ---- | ------------------- | -------------------------------------- |
+| 天顶方向 | 地面站地心径向 `n`         | WGS84 大地面法线 `up`（更准确）                  |
+| 时间采样 | 每 30s 一点，Grafana 插值 | 每个 Cesium frame 实时，无插值、天然连续            |
+| 异常注入 | 第 2 个接触窗中 1/3 强置 0  | **不做**（按你的要求）                          |
+| 输入同步 | 后端轨道锚点 `anchor`     | 前端直接用同一 `SampledPositionProperty`，自动同步 |
 
----
+***
 
 ## 四、参考文献里可直接复用的前端仰角函数
 
@@ -138,14 +141,15 @@ viewer.entities.add({
 但其焦点是方位角，且已随插件打包。**跨项目迁移时建议**：参照它写法把 `isLinkHealthy` 独立成你自己的工具文件，
 避免携带 Resium/React 依赖。
 
----
+***
 
 ## 五、迁移到此为止的清单
 
 1. **判定**：`isLinkHealthy(satPos, gsPos)`（上节函数）放进你的 `utils/`。
 2. **输入**：卫星 `SampledPositionProperty` + 地面站 `Cartesian3`。
-3. **接入**：一条 `CallbackProperty` 通信链路实体，`positions` 返回「健康→两节点 / 非健康→[]」。
+3. **接入**：一条 `CallbackProperty` 通信链路实体，`positions` 返回「健康→两节点 / 非健康→\[]」。
 4. **常量**：`LINK_MASK_DEG = 5`。
 5. **（可选）辅助**：若仰角显示也需要，可用 `geodeticSurfaceNormal` + `dot` 计算并缓存。
 
 > 动画材质的具体样式、是否需要脉冲/辉光等，均是你的新面板工作，本文不涉及。
+
